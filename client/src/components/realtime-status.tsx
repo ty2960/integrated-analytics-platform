@@ -16,10 +16,7 @@ import {
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { useToast } from "@/hooks/use-toast";
-import {
-  getRealtimeAuthorizationHeaders,
-  getRealtimeWebSocketUrl,
-} from "@/lib/realtime-auth";
+import { getRealtimeWebSocketUrl } from "@/lib/realtime-auth";
 
 interface ExternalApiStatus {
   source: string;
@@ -37,11 +34,6 @@ class SimpleRealtimeClient {
   connect() {
     try {
       const wsUrl = getRealtimeWebSocketUrl();
-      if (!wsUrl) {
-        console.error('VITE_REALTIME_API_TOKEN is required for realtime connections');
-        this.notifyConnectionChange(false);
-        return;
-      }
       
       this.ws = new WebSocket(wsUrl);
       
@@ -93,9 +85,9 @@ class SimpleRealtimeClient {
 
   async triggerManualSync(): Promise<boolean> {
     try {
+      // 認証は HttpOnly のセッションクッキーで行う
       const response = await fetch('/api/external/sync', {
         method: 'POST',
-        headers: getRealtimeAuthorizationHeaders(),
       });
       return response.ok;
     } catch (error) {
