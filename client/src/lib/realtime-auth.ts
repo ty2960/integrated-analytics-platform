@@ -1,16 +1,12 @@
-const realtimeToken = import.meta.env.VITE_REALTIME_API_TOKEN?.trim();
-
-export function getRealtimeWebSocketUrl(): string | null {
-  if (!realtimeToken) return null;
-
+/**
+ * リアルタイム接続のURL構築。
+ *
+ * 認証は HttpOnly のセッションクッキー（server/auth.ts 参照）で行うため、
+ * ブラウザ向けバンドルにトークンを埋め込まない。WebSocket へのリクエストには
+ * 同一オリジンのクッキーが自動的に送られる。
+ */
+export function getRealtimeWebSocketUrl(): string {
   const url = new URL("/realtime", window.location.href);
   url.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-  url.searchParams.set("token", realtimeToken);
   return url.toString();
-}
-
-export function getRealtimeAuthorizationHeaders(): HeadersInit {
-  return realtimeToken
-    ? { Authorization: `Bearer ${realtimeToken}` }
-    : {};
 }

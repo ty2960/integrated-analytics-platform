@@ -4,6 +4,17 @@ import { createServer, type Server } from "http";
 import { WebSocketServer } from "ws";
 import { storage } from "./storage";
 import { RealtimeDataManager } from "./realtime-data-manager";
+import {
+  clearSessionCookie,
+  createSession,
+  credentialsConfigured,
+  destroySession,
+  requestHasValidSession,
+  requireSession,
+  setSessionCookie,
+  verifyCredentials,
+  webSocketCookieValid,
+} from "./auth";
 
 const SOURCE_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 
@@ -23,6 +34,10 @@ function tokenIsValid(candidate: string | undefined): boolean {
 }
 
 function requireRealtimeToken(req: Request, res: Response, next: NextFunction) {
+  // ダッシュボード利用者のセッションも許可する（手動同期など画面からの操作用）。
+  if (requestHasValidSession(req)) {
+    return next();
+  }
   if (!process.env.REALTIME_API_TOKEN) {
     return res.status(503).json({ error: "Realtime integrations are not configured" });
   }
@@ -37,6 +52,35 @@ function isValidSource(source: unknown): source is string {
 }
 
 export async function registerRoutes(app: Express): Promise<Server> {
+  // Dashboard authentication (single user via ADMIN_USERNAME / ADMIN_PASSWORD)
+  app.post('/api/auth/login', (req, res) => {
+    if (!credentialsConfigured()) {
+      return res.status(503).json({ error: "Dashboard login is not configured" });
+    }
+    const { username, password } = req.body ?? {};
+    if (!verifyCredentials(username, password)) {
+      return res.status(401).json({ error: "Invalid username or password" });
+    }
+    setSessionCookie(res, createSession());
+    res.json({ success: true });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    destroySession(req);
+    clearSessionCookie(res);
+    res.json({ success: true });
+  });
+
+  app.get('/api/auth/me', (req, res) => {
+    if (!credentialsConfigured()) {
+      return res.status(503).json({ error: "Dashboard login is not configured" });
+    }
+    if (!requestHasValidSession(req)) {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
+    res.json({ authenticated: true });
+  });
+
   // External API integration routes
   app.post('/api/external/webhook', requireRealtimeToken, (req, res) => {
     try {
@@ -72,14 +116,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get('/api/external/status', (req, res) => {
+  app.get('/api/external/status', requireSession, (req, res) => {
     // API connection status
     const status = realtimeManager.getConnectionStatus();
     res.json(status);
   });
 
   // Data quality monitoring endpoints
-  app.get('/api/data-quality/metrics', (req, res) => {
+  app.get('/api/data-quality/metrics', requireSession, (req, res) => {
     const metrics = realtimeManager.getDataQualityMetrics();
     res.json(metrics);
   });
@@ -97,7 +141,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         ? req.headers.authorization
         : undefined;
       const token = getBearerToken(authorization) || requestUrl.searchParams.get("token") || undefined;
-      done(tokenIsValid(token), 401, "Unauthorized");
+      // 外部クライアントのトークン、またはダッシュボード利用者のセッションクッキー。
+      done(tokenIsValid(token) || webSocketCookieValid(req.headers.cookie), 401, "Unauthorized");
     },
   });
   const realtimeManager = new RealtimeDataManager(wss);
